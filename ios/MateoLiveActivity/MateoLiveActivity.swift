@@ -1,6 +1,7 @@
 // Target membership: MateoLiveActivityExtension ONLY.
 // Replace the generated widget Swift files with this file. Keep ONE @main.
 import ActivityKit
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -50,7 +51,16 @@ struct MateoLiveActivity: Widget {
                             Text(label(state)).font(.subheadline).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Text("Tap to open").font(.caption).foregroundStyle(.secondary)
+                        if #available(iOS 17.0, *) {
+                            Button(intent: StopMateoLiveActivityIntent(activityID: context.activityID)) {
+                                Label("Stop Live Activity", systemImage: "stop.fill")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(accent(state))
+                        } else {
+                            Text("Tap to open").font(.caption).foregroundStyle(.secondary)
+                        }
                     }.padding(.top, 6)
                 }
             } compactLeading: {

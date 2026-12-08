@@ -9,7 +9,6 @@ final class MateoLiveActivityBridge {
     private let channel: FlutterMethodChannel
     private var pending: Task<Void, Never>?
     private var observers: [String: Task<Void, Never>] = [:]
-    private let dismissedKey = "mateo.dismissedLiveActivityEntries"
 
     init(messenger: FlutterBinaryMessenger) {
         channel = FlutterMethodChannel(name: "mateo/live_activities", binaryMessenger: messenger)
@@ -42,20 +41,13 @@ final class MateoLiveActivityBridge {
         }
     }
 
-    private var dismissed: Set<String> {
-        get { Set(UserDefaults.standard.stringArray(forKey: dismissedKey) ?? []) }
-        set { UserDefaults.standard.set(Array(newValue), forKey: dismissedKey) }
-    }
-
     private func observe(_ activity: Activity<MateoActivityAttributes>) {
         guard observers[activity.id] == nil else { return }
         observers[activity.id] = Task { @MainActor [weak self] in
             for await state in activity.activityStateUpdates {
-                guard let self = self else { return }
+                guard self != nil else { return }
                 if state == .dismissed {
-                    var ids = self.dismissed
-                    ids.insert(activity.attributes.entryID)
-                    self.dismissed = ids
+                    MateoLiveActivityDismissals.entryIDs.insert(activity.attributes.entryID)
                     break
                 }
                 if state == .ended { break }
@@ -84,15 +76,14 @@ final class MateoLiveActivityBridge {
         var handled = Set<String>()
         for activity in Activity<MateoActivityAttributes>.activities {
             let id = activity.attributes.entryID
-            guard let state = states[id], !handled.contains(id) else {
-                // End timers that were stopped/deleted, and any duplicate instances.
+            guard let state = states[id], !handled.contains(id),
+                  !MateoLiveActivityDismissals.entryIDs.contains(id) else {
+                // Remove stopped, dismissed, or duplicate activities.
                 await activity.end(nil, dismissalPolicy: .immediate)
                 continue
             }
             if activity.activityState == .dismissed {
-                var ids = dismissed
-                ids.insert(id)
-                dismissed = ids
+                MateoLiveActivityDismissals.entryIDs.insert(id)
                 handled.insert(id)
                 continue
             }
@@ -101,14 +92,14 @@ final class MateoLiveActivityBridge {
             observe(activity)
             await activity.update(ActivityContent(state: state, staleDate: nil))
         }
-        dismissed = dismissed.intersection(desired)
+        MateoLiveActivityDismissals.entryIDs.formIntersection(desired)
         guard !states.isEmpty else { return nil }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             return "Live Activities are disabled. Enable them for Mateo in iOS Settings. Your timers are saved."
         }
         // Requests must be made while the app is visible. Dart resyncs on resume.
         guard UIApplication.shared.applicationState == .active else { return nil }
-        for id in desired.sorted() where !handled.contains(id) && !dismissed.contains(id) {
+        for id in desired.sorted() where !handled.contains(id) && !MateoLiveActivityDismissals.entryIDs.contains(id) {
             guard let state = states[id] else { continue }
             let activity = try Activity<MateoActivityAttributes>.request(
                 attributes: MateoActivityAttributes(entryID: id),
