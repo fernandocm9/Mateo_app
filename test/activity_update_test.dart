@@ -40,6 +40,7 @@ void main() {
     String kind,
     void Function(Object?) result, {
     Future<Entry?> Function(Entry)? onStartTimer,
+    Future<Entry?> Function(Entry, Entry)? onSwitchSide,
     Entry? initialEntry,
     bool isNew = true,
   }) async {
@@ -57,6 +58,7 @@ void main() {
                     entry:
                         initialEntry ?? Entry(kind: kind, start: now, end: now),
                     isNew: isNew,
+                    onSwitchSide: onSwitchSide ?? (_, next) async => next,
                     onStartTimer: onStartTimer ?? (entry) async => entry.copy(),
                   ),
                 );
@@ -71,6 +73,32 @@ void main() {
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('switching sides closes and starts adjacent feeds', (tester) async {
+    final finished = <Entry>[];
+    final started = <Entry>[];
+    await openEditor(tester, 'Breastfeed', (_) {},
+      onSwitchSide: (previous, next) async {
+        finished.add(previous);
+        started.add(next);
+        return next;
+      },
+    );
+    for (final label in ['Start Timer', 'left', 'right', 'right', 'left']) {
+      await tester.ensureVisible(find.text(label));
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+    expect(finished.map((e) => e.side), ['left', 'right']);
+    expect(started.map((e) => e.side), ['right', 'left']);
+    expect(finished.last.id, started.first.id);
+    for (var i = 0; i < 2; i++) {
+      expect(finished[i].end, started[i].start);
+      expect(finished[i].id, isNot(started[i].id));
+      expect(started[i].running, isTrue);
+    }
+    expect(find.text('Stop Timer'), findsOneWidget);
+  });
 
   testWidgets('opening and cancelling a draft does not start an activity', (
     tester,

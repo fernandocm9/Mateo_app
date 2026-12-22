@@ -528,7 +528,7 @@ class _ActivityPageState extends State<ActivityPage>
     var baseline = entry.copy();
     var draft = isNew;
 
-    Future<bool> persist(Object result) async {
+    Future<bool> persist(Object result, {Entry? finished}) async {
       if (!mounted || loading || saving || loadError != null) return false;
       if (!draft) {
         final current = entries.where((e) => e.id == baseline.id).toList();
@@ -577,13 +577,14 @@ class _ActivityPageState extends State<ActivityPage>
           );
           return false;
         }
+        if (finished != null) updated.add(finished);
         updated.add(result);
       } else {
         return false;
       }
       final nextRevision = widget.cloud == null
-          ? baseline.revision
-          : (draft ? 1 : baseline.revision + 1);
+          ? (finished == null ? baseline.revision : 0)
+          : (draft || finished != null ? 1 : baseline.revision + 1);
       if (!await commit(updated)) return false;
       if (result is Entry) {
         // CloudStore increments this revision atomically. Do not adopt a newer
@@ -609,6 +610,10 @@ class _ActivityPageState extends State<ActivityPage>
       builder: (_) => EntryEditor(
         entry: entry.copy(),
         isNew: isNew,
+        onSwitchSide: (finished, next) async {
+          if (!await persist(next, finished: finished)) return null;
+          return baseline.copy();
+        },
         onStartTimer: (proposed) async {
           if (!await persist(proposed)) return null;
           return baseline.copy();
@@ -1181,11 +1186,13 @@ class EntryEditor extends StatefulWidget {
     required this.entry,
     required this.isNew,
     required this.onStartTimer,
+    required this.onSwitchSide,
     this.lastAmount,
   });
   final Entry entry;
   final bool isNew;
   final Future<Entry?> Function(Entry entry) onStartTimer;
+  final Future<Entry?> Function(Entry finished, Entry next) onSwitchSide;
   final double? lastAmount;
   @override
   State<EntryEditor> createState() => _EntryEditorState();
@@ -1447,7 +1454,16 @@ class _EntryEditorState extends State<EntryEditor> {
     time.dispose();
   }
 
-  Future<void> save({bool timerChange = false}) async {
+  void selectSide(String side) {
+    if (starting || side == e.side) return;
+    if (e.running) {
+      save(timerChange: true, nextSide: side);
+    } else {
+      setState(() => e.side = side);
+    }
+  }
+
+  Future<void> save({bool timerChange = false, String? nextSide}) async {
     if (starting) return;
     error = null;
     if (!e.timed) e.end = e.start;
@@ -1484,7 +1500,16 @@ class _EntryEditorState extends State<EntryEditor> {
     if (timerChange && e.running) {
       setState(() => starting = true);
       try {
-        final saved = await widget.onStartTimer(e.copy());
+        final Entry? saved;
+        if (nextSide == null) {
+          saved = await widget.onStartTimer(e.copy());
+        } else {
+          final now = DateTime.now();
+          saved = await widget.onSwitchSide(
+            e.copy()..end = now,
+            Entry(kind: e.kind, start: now, side: nextSide, milk: e.milk),
+          );
+        }
         if (!mounted) return;
         if (saved == null) {
           setState(
@@ -1492,8 +1517,13 @@ class _EntryEditorState extends State<EntryEditor> {
           );
           return;
         }
+        final active = saved.copy();
         setState(() {
-          e = saved.copy();
+          if (nextSide != null) {
+            notes.clear();
+            amount.clear();
+          }
+          e = active;
           isNew = false;
           startWasEdited = false;
         });
@@ -1761,13 +1791,13 @@ class _EntryEditorState extends State<EntryEditor> {
                                     choice(
                                       'left',
                                       e.side == 'left',
-                                      () => setState(() => e.side = 'left'),
+                                      () => selectSide('left'),
                                     ),
                                     const SizedBox(width: 20),
                                     choice(
                                       'right',
                                       e.side == 'right',
-                                      () => setState(() => e.side = 'right'),
+                                      () => selectSide('right'),
                                     ),
                                   ],
                                 ),
