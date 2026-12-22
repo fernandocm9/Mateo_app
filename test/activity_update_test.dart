@@ -5,6 +5,27 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mateo_app/main.dart';
 
 void main() {
+  test('sleep resumes preserve the start and exclude pauses across days', () {
+    final start = DateTime(2026, 10, 18, 23, 19);
+    final sleep = Entry(
+      kind: 'Sleep',
+      start: start,
+      end: start.add(const Duration(minutes: 40)),
+    );
+    sleep.resumeSleep(start.add(const Duration(minutes: 42)));
+    sleep.end = start.add(const Duration(minutes: 52));
+    sleep.resumeSleep(start.add(const Duration(minutes: 55)));
+    sleep.end = start.add(const Duration(minutes: 65));
+    final saved = Entry.fromJson(sleep.copy().toJson());
+    expect(saved.start, start);
+    expect(saved.duration, const Duration(hours: 1));
+    final week = weekValues([saved], sundayOf(start), saved.end!, TrendMetric.sleep);
+    expect(week[0], closeTo(40 / 60, 0.0001));
+    expect(week[1], closeTo(20 / 60, 0.0001));
+    saved.setDuration(const Duration(minutes: 15));
+    expect(saved.duration, const Duration(minutes: 15));
+  });
+
   test('weekly sleep spans Sunday and midnight correctly', () {
     final now = DateTime(2026, 10, 21, 12);
     final entries = [
@@ -230,7 +251,7 @@ void main() {
     final entry = Entry(
       kind: 'Sleep',
       start: now.subtract(const Duration(minutes: 10)),
-      end: now,
+      end: now.subtract(const Duration(minutes: 2)),
       notes: 'Keep these notes',
       revision: 3,
     );
@@ -252,6 +273,8 @@ void main() {
     expect(find.text('Stop Timer'), findsOneWidget);
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
+    expect((result as Entry).start, entry.start);
+    expect((result as Entry).pauses.single.start, entry.end);
     expect((result as Entry).notes, 'Keep these notes');
     expect((result as Entry).revision, 4);
   });

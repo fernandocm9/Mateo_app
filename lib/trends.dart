@@ -45,7 +45,7 @@ List<double> weekValues(
         final stop = e.end ?? now;
         final a = e.start.isAfter(start) ? e.start : start;
         final b = stop.isBefore(end) ? stop : end;
-        if (b.isAfter(a)) total += b.difference(a).inSeconds / 3600;
+        if (b.isAfter(a)) total += e.activeDuration(a, b).inSeconds / 3600;
       } else if (!e.start.isBefore(start) && e.start.isBefore(end)) {
         if (metric == TrendMetric.feeds && !e.isSleep) total += 1;
         if (metric == TrendMetric.bottle &&

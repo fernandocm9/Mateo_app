@@ -127,6 +127,7 @@ class Entry {
     this.milk = 'breast milk',
     this.side = 'left',
     this.notes = '',
+    this.pauses = const [],
   }) : id = id ?? newRecordId();
   final String id;
   final int revision;
@@ -137,7 +138,47 @@ class Entry {
   bool get isSleep => kind == 'Sleep';
   bool get timed => isSleep || kind == 'Breastfeed' || kind == 'Combo Feed';
   bool get running => timed && end == null;
-  Duration get duration => (end ?? DateTime.now()).difference(start);
+  List<DateTimeRange> pauses;
+
+  Duration get duration => activeDuration(start, end ?? DateTime.now());
+
+  Duration activeDuration(DateTime from, DateTime until) {
+    var elapsed = until.difference(from);
+    for (final pause in pauses) {
+      final a = pause.start.isAfter(from) ? pause.start : from;
+      final b = pause.end.isBefore(until) ? pause.end : until;
+      if (b.isAfter(a)) elapsed -= b.difference(a);
+    }
+    return elapsed;
+  }
+
+  void resumeSleep(DateTime now) {
+    final stopped = end!;
+    // A manually shortened end can fall inside an earlier pause.
+    pauses = [
+      for (final pause in pauses)
+        if (pause.start.isBefore(stopped))
+          DateTimeRange(
+            start: pause.start,
+            end: pause.end.isBefore(stopped) ? pause.end : stopped,
+          ),
+      if (now.isAfter(stopped)) DateTimeRange(start: stopped, end: now),
+    ];
+    end = null;
+  }
+
+  void setDuration(Duration value) {
+    final stop = end ?? DateTime.now();
+    var candidate = stop.subtract(value);
+    for (final pause in pauses.reversed) {
+      final until = pause.end.isBefore(stop) ? pause.end : stop;
+      if (until.isAfter(candidate) && until.isAfter(pause.start)) {
+        candidate = candidate.subtract(until.difference(pause.start));
+      }
+    }
+    start = candidate;
+  }
+
   Entry copy() => Entry(
     id: id,
     revision: revision,
@@ -148,6 +189,7 @@ class Entry {
     milk: milk,
     side: side,
     notes: notes,
+    pauses: pauses,
   );
 
   Map<String, Object?> toJson() => {
@@ -160,6 +202,14 @@ class Entry {
     'milk': milk,
     'side': side,
     'notes': notes,
+    if (pauses.isNotEmpty)
+      'pauses': [
+        for (final pause in pauses)
+          {
+            'start': pause.start.toUtc().toIso8601String(),
+            'end': pause.end.toUtc().toIso8601String(),
+          },
+      ],
   };
 
   factory Entry.fromJson(Map<String, dynamic> json) {
@@ -190,6 +240,13 @@ class Entry {
       milk: json['milk'] as String,
       side: json['side'] as String,
       notes: json['notes'] as String,
+      pauses: [
+        for (final pause in json['pauses'] as List? ?? const [])
+          DateTimeRange(
+            start: DateTime.parse(pause['start'] as String).toLocal(),
+            end: DateTime.parse(pause['end'] as String).toLocal(),
+          ),
+      ],
     );
   }
 }
@@ -1308,7 +1365,7 @@ class _EntryEditorState extends State<EntryEditor> {
     );
     if (mounted && result != null)
       setState(() {
-        e.start = (e.end ?? DateTime.now()).subtract(result);
+        e.setDuration(result);
         startWasEdited = true;
         error = null;
       });
@@ -1721,10 +1778,11 @@ class _EntryEditorState extends State<EntryEditor> {
                                       onPressed: starting
                                           ? null
                                           : () async {
-                                              final oldStart = e.start;
-                                              final oldEnd = e.end;
+                                              final previous = e.copy();
                                               if (e.running) {
                                                 e.end = DateTime.now();
+                                              } else if (e.isSleep && !isNew) {
+                                                e.resumeSleep(DateTime.now());
                                               } else {
                                                 if (!(isNew &&
                                                     startWasEdited)) {
@@ -1738,8 +1796,7 @@ class _EntryEditorState extends State<EntryEditor> {
                                               // A validation error leaves the editor open.
                                               if (error != null)
                                                 setState(() {
-                                                  e.start = oldStart;
-                                                  e.end = oldEnd;
+                                                  e = previous;
                                                 });
                                             },
                                       child: Text(
